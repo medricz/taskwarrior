@@ -168,6 +168,14 @@ void ColumnTypeDate::modify(Task& task, const std::string& value) {
   }
 
   catch (...) {
+    // The cast below ignores text after a valid date. In "tomorrow 10:00" or
+    // "Jan 5", that would lose the time or the day.
+    Datetime date;
+    std::string::size_type pos = 0;
+    if (date.parse(value, pos, Variant::dateFormat) && value[pos] == ' ' &&
+        value.find_first_not_of(' ', pos) != std::string::npos)
+      throw format("'{1}' is not a valid date in the '{2}' format.", value, Variant::dateFormat);
+
     evaluatedValue = Variant(value);
   }
 

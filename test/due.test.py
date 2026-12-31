@@ -137,6 +137,24 @@ class TestBug2519(TestCase):
         self.assertNotIn("1", out)
 
 
+class TestDateFollowedByText(TestCase):
+    def setUp(self):
+        self.t = Task()
+
+    def test_date_followed_by_text(self):
+        """Verify text after a date is an error, and not ignored"""
+        for due in ("tomorrow 10:00", "2027-01-05 10:00", "Jan 5"):
+            code, out, err = self.t.runError(["add", "one", f"due:{due}"])
+            self.assertIn(f"'{due}' is not a valid date", err)
+
+    def test_dateformat_with_time(self):
+        """Verify a date and a time are accepted if rc.dateformat has both"""
+        self.t.config("dateformat", "Y-M-D H:N")
+        self.t(["add", "one", "due:2027-01-05 10:00"])
+        code, out, err = self.t("_get 1.due")
+        self.assertEqual("2027-01-05T10:00:00\n", out)
+
+
 if __name__ == "__main__":
     from simpletap import TAPTestRunner
 
