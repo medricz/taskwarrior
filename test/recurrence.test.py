@@ -649,6 +649,58 @@ class TestBugAnnual(TestCase):
         self.assertIn("17 20150101", out)
 
 
+class TestRecurrenceDayOfMonth(TestCase):
+    def setUp(self):
+        self.t = Task()
+
+    def dates(self, due, recur, until):
+        """Return the due dates of all instances"""
+        self.t(f"add foo due:{due} recur:{recur} until:{until}")
+        self.t("list")
+        code, out, err = self.t(
+            "rc.report.all.columns=due rc.report.all.labels=Due rc.report.all.sort=due+ "
+            "rc.report.all.dateformat=Y-M-DTH:N rc.verbose=nothing parent.any: all"
+        )
+        return out.split()
+
+    def test_short_month_does_not_change_later_dates(self):
+        """Verify the day of the month returns after a shorter month"""
+        self.assertEqual(
+            self.dates("2023-12-31T09:00", "monthly", "2024-05-01"),
+            [
+                "2023-12-31T09:00",
+                "2024-01-31T09:00",
+                "2024-02-29T09:00",
+                "2024-03-31T09:00",
+                "2024-04-30T09:00",
+                "2024-05-31T09:00",
+            ],
+        )
+
+    def test_number_of_months(self):
+        """Verify the day of the month and the time are kept with PnM"""
+        self.assertEqual(
+            self.dates("2023-08-31T09:00", "P6M", "2024-08-01"),
+            ["2023-08-31T09:00", "2024-02-29T09:00", "2024-08-31T09:00"],
+        )
+
+    def test_leap_day(self):
+        """Verify a yearly task returns to February 29"""
+        self.assertEqual(
+            self.dates("2020-02-29", "yearly", "2024-02-01"),
+            [
+                f"{d}T00:00"
+                for d in (
+                    "2020-02-29",
+                    "2021-02-28",
+                    "2022-02-28",
+                    "2023-02-28",
+                    "2024-02-29",
+                )
+            ],
+        )
+
+
 # TODO Wait a recurring task
 # TODO Downgrade a recurring task to a regular task
 # TODO Duplicate a recurring child task
