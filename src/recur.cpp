@@ -183,9 +183,13 @@ bool generateDueDates(Task& parent, std::vector<Datetime>& allDue) {
     if (specificEnd && i > until) {
       // If i > until, it means there are no more tasks to generate, and if the
       // parent mask contains all + or X, then there never will be another task
-      // to generate, and this parent task may be safely reaped.
+      // to generate, and this parent task may be safely reaped. The mask can be
+      // longer than the list, if 'until' was moved to an earlier date. A waiting
+      // task that expired is still a W, so that only counts before 'until'.
       auto mask = parent.get("mask");
-      if (mask.length() == allDue.size() && mask.find('-') == std::string::npos) return false;
+      auto unfinished = now > until ? "-" : "-W";
+      if (mask.length() >= allDue.size() && mask.find_first_of(unfinished) == std::string::npos)
+        return false;
 
       return true;
     }
@@ -193,7 +197,7 @@ bool generateDueDates(Task& parent, std::vector<Datetime>& allDue) {
     if (i > now) ++recurrence_counter;
 
     if (recurrence_counter >= recurrence_limit) return true;
-    auto next = getNextRecurrence(i, recur);
+    auto next = getNextRecurrence(i, recur, due);
     if (next) {
       i = *next;
     } else {
@@ -207,15 +211,27 @@ bool generateDueDates(Task& parent, std::vector<Datetime>& allDue) {
 ////////////////////////////////////////////////////////////////////////////////
 /// Determine the next recurrence of the given period.
 ///
+/// The day of the month and the time are taken from `first`, the due date of the
+/// parent. In `current` they can differ, because of a short month or a change to
+/// summer time.
+///
 /// If no such date can be calculated, such as with a very large period, returns
 /// nullopt.
-std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period) {
+std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period,
+                                          const Datetime& first) {
   auto m = current.month();
-  auto d = current.day();
+  auto d = first.day();
   auto y = current.year();
-  auto ho = current.hour();
-  auto mi = current.minute();
-  auto se = current.second();
+  auto ho = first.hour();
+  auto mi = first.minute();
+  auto se = first.second();
+
+  // If summer time skips midnight, some C libraries go back to 23:00 of the day
+  // before. On the 1st, that is in the month before the one that was meant.
+  if (d == 1 && current.day() >= 28 && ++m > 12) {
+    m = 1;
+    ++y;
+  }
 
   // Some periods are difficult, because they can be vague.
   if (period == "monthly" || period == "P1M") {
@@ -277,7 +293,7 @@ std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period
 
     while (!Datetime::valid(y, m, d)) --d;
 
-    return Datetime(y, m, d);
+    return Datetime(y, m, d, ho, mi, se);
   }
 
   else if (period == "quarterly" || period == "P3M") {
@@ -339,6 +355,8 @@ std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period
   else if (period == "biannual" || period == "biyearly" || period == "P2Y") {
     y += 2;
 
+    while (!Datetime::valid(y, m, d)) --d;
+
     return Datetime(y, m, d, ho, mi, se);
   }
 
@@ -347,7 +365,7 @@ std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period
 
     // If the due data just happens to be 2/29 in a leap year, then simply
     // incrementing y is going to create an invalid date.
-    if (m == 2 && d == 29) d = 28;
+    while (!Datetime::valid(y, m, d)) --d;
 
     return Datetime(y, m, d, ho, mi, se);
   }
