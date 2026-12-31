@@ -583,6 +583,33 @@ void Task::parseJSON(const std::string& line) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// Tags are exported without escaping them, so a tag that needs it stays escaped.
+// So does one with a surrogate pair, such as "\ud83e\udd80": json::decode turns
+// it into invalid UTF-8, which is lost when the task is stored. The export also
+// writes the tag "work\urgent" as it is, where "\u" doesn't begin an escape.
+// "\u0000" would be dropped.
+static std::string decodeTag(const std::string& text) {
+  for (auto pos = text.find("\\u"); pos != std::string::npos; pos = text.find("\\u", pos + 2)) {
+    auto code = text.substr(pos + 2, 4);
+    if (code.length() < 4 || code == "0000" ||
+        code.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+      return text;
+  }
+
+  auto decoded = json::decode(text);
+
+  for (std::string::size_type i = 0; i < decoded.length(); ++i) {
+    unsigned char c = decoded[i];
+    if (c < 0x20 || c == '"' || c == '\\') return text;
+
+    // In UTF-8, only a surrogate starts with 0xED and a byte of 0xA0 or more.
+    if (c == 0xED && i + 1 < decoded.length() && (unsigned char)decoded[i + 1] >= 0xA0) return text;
+  }
+
+  return decoded;
+}
+
+////////////////////////////////////////////////////////////////////////////////
 void Task::parseJSON(const json::object* root_obj) {
   // For each object element...
   for (auto& i : root_obj->_data) {
@@ -618,7 +645,7 @@ void Task::parseJSON(const json::object* root_obj) {
         auto tags = (json::array*)i.second;
         for (auto& t : tags->_data) {
           auto tag = (json::string*)t;
-          addTag(tag->_data);
+          addTag(decodeTag(tag->_data));
         }
       }
 
