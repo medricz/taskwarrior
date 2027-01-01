@@ -649,6 +649,80 @@ class TestBugAnnual(TestCase):
         self.assertIn("17 20150101", out)
 
 
+class TestRecurrenceDayOfMonth(TestCase):
+    def setUp(self):
+        self.t = Task()
+
+    def dates(self, due, recur, count):
+        """Return the due dates of the first instances"""
+        self.t(f"add foo due:{due} recur:{recur}")
+        self.t("list")
+        code, out, err = self.t(
+            "rc.report.all.columns=due rc.report.all.labels=Due rc.report.all.sort=due+ "
+            "rc.report.all.dateformat=Y-M-DTH:N rc.verbose=nothing parent.any: all"
+        )
+        return out.split()[:count]
+
+    def test_short_month_does_not_change_later_dates(self):
+        """Verify the day of the month returns after a shorter month"""
+        self.assertEqual(
+            self.dates("2023-12-31T09:00", "monthly", 6),
+            [
+                "2023-12-31T09:00",
+                "2024-01-31T09:00",
+                "2024-02-29T09:00",
+                "2024-03-31T09:00",
+                "2024-04-30T09:00",
+                "2024-05-31T09:00",
+            ],
+        )
+
+    def test_number_of_months(self):
+        """Verify the day of the month and the time are kept with PnM"""
+        self.assertEqual(
+            self.dates("2023-08-31T09:00", "P6M", 3),
+            ["2023-08-31T09:00", "2024-02-29T09:00", "2024-08-31T09:00"],
+        )
+
+    def test_leap_day(self):
+        """Verify a yearly task returns to February 29"""
+        self.assertEqual(
+            self.dates("2020-02-29", "yearly", 5),
+            [
+                f"{d}T00:00"
+                for d in (
+                    "2020-02-29",
+                    "2021-02-28",
+                    "2022-02-28",
+                    "2023-02-28",
+                    "2024-02-29",
+                )
+            ],
+        )
+
+    def test_summer_time_moves_task_to_next_day(self):
+        """Verify no month is skipped after summer time moves a task to the next day"""
+        # As in Greenland, where 23:00 becomes 00:00 on a Saturday in March.
+        self.t.env["TZ"] = "<-02>2<-01>,M3.5.0/-1,M10.5.0/0"
+        dates = self.dates("2026-02-28T23:30", "monthly", 3)
+        self.assertEqual(dates[2], "2026-04-28T23:30")
+
+    def test_earlier_until(self):
+        """Verify a series ends when 'until' is moved, but not while tasks are waiting"""
+        self.t.config("recurrence.confirmation", "no")
+        self.t("add foo due:10d wait:9d recur:weekly")
+        self.t("rc.recurrence.limit=5 waiting")
+
+        # The last of the five tasks is due in 38 days.
+        for until in ("35d", "18d"):
+            self.t(f"1 modify until:{until}")
+            code, out, err = self.t("rc.recurrence.limit=5 recurring")
+            self.assertIn("foo", out)
+
+        self.t("rc.bulk=0 2-6 done")
+        self.t.runError("rc.recurrence.limit=5 recurring")
+
+
 # TODO Wait a recurring task
 # TODO Downgrade a recurring task to a regular task
 # TODO Duplicate a recurring child task

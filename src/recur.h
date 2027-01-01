@@ -50,7 +50,8 @@
 std::optional<Datetime> checked_add_datetime(Datetime& base, time_t delta);
 void handleRecurrence();
 bool generateDueDates(Task& parent, std::vector<Datetime>& allDue);
-std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period);
+std::optional<Datetime> getNextRecurrence(Datetime& current, std::string& period,
+                                          const Datetime& first);
 void updateRecurrenceMask(Task& task);
 void handleUntil();
 
