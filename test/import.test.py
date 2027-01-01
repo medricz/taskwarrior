@@ -318,6 +318,50 @@ class TestImportValidate(TestCase):
         tasks = json.loads(self.t("export")[1])
         self.assertEqual([task["status"] for task in tasks], ["foo"])
 
+    def test_import_escaped_tags(self):
+        """2744: Verify escape sequences in tags are decoded"""
+        # json.dumps escapes everything that is not ASCII.
+        task = {
+            "description": "one",
+            "tags": ["a/b", "b\u00fcro", "\u0639\u0645\u0644"],
+        }
+        self.t("import", input=json.dumps(task).replace("/", "\\/"))
+
+        code, out, err = self.t("+b\u00fcro _tags")
+        for tag in task["tags"]:
+            self.assertIn(tag, out.splitlines())
+
+    def test_import_tags_that_stay_escaped(self):
+        """Verify tags that cannot be decoded safely are exported unchanged"""
+        task = {"description": "one", "tags": ["\U0001f980", 'a"b', "a\\b", "a\0b"]}
+        self.t("import", input=json.dumps(task))
+
+        code, out, err = self.t("export")
+        self.assertCountEqual(json.loads(out)[0]["tags"], task["tags"])
+
+    def test_import_tag_with_literal_backslash_u(self):
+        """Verify a backslash and a 'u' that are not an escape sequence are kept"""
+        self.t("import", input=r'{"description": "one", "tags": ["work\urgent"]}')
+
+        code, out, err = self.t("_get 1.tags")
+        self.assertEqual("work\\urgent\n", out)
+
+    def test_import_tags_with_escaped_separators(self):
+        """Verify tags with an escaped comma or space are not split later"""
+        self.t("import", input=r'{"description": "one", "tags": ["a\u002cb"]}')
+        self.t("import", input=r'{"description": "two", "tags": ["a\u0020b"]}')
+
+        # Commas separate the tags when the output of a hook is read, spaces do in
+        # the editor.
+        self.t.activate_hooks()
+        self.t.hooks.add_default("on-modify-accept")
+        self.t("1 modify three")
+        self.t.config("editor", "sed -i.bak s/two/four/")
+        self.t("2 edit")
+
+        code, out, err = self.t("_get 1.tags 2.tags 2.description")
+        self.assertEqual("a\\u002cb a\\u0020b four\n", out)
+
     def test_import_malformed_annotation(self):
         """Verify invalid 'annnotations' is caught"""
         j = '{"description": "bad", "annotations": "bad"}'
