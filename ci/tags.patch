@@ -1,0 +1,105 @@
+diff --git a/src/Task.cpp b/src/Task.cpp
+index 93fe582ee..422611831 100644
+--- a/src/Task.cpp
++++ b/src/Task.cpp
+@@ -582,6 +582,36 @@ void Task::parseJSON(const std::string& line) {
+   delete root;
+ }
+ 
++////////////////////////////////////////////////////////////////////////////////
++// Tags are exported without escaping them, so a tag that needs it stays escaped.
++// So does one with a surrogate pair, such as "\ud83e\udd80": json::decode turns
++// it into invalid UTF-8, which is lost when the task is stored. The export also
++// writes the tag "work\urgent" as it is, where "\u" doesn't begin an escape.
++// "\u0000" would be dropped, and tags are split at commas by Task::parse, and at
++// spaces by "task edit".
++static std::string decodeTag(const std::string& text) {
++  for (auto pos = text.find("\\u"); pos != std::string::npos; pos = text.find("\\u", pos + 2)) {
++    auto code = text.substr(pos + 2, 4);
++    if (code.length() < 4 || code.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
++      return text;
++
++    auto character = std::stoi(code, nullptr, 16);
++    if (character == 0 || character == ' ' || character == ',') return text;
++  }
++
++  auto decoded = json::decode(text);
++
++  for (std::string::size_type i = 0; i < decoded.length(); ++i) {
++    unsigned char c = decoded[i];
++    if (c < 0x20 || c == '"' || c == '\\') return text;
++
++    // In UTF-8, only a surrogate starts with 0xED and a byte of 0xA0 or more.
++    if (c == 0xED && i + 1 < decoded.length() && (unsigned char)decoded[i + 1] >= 0xA0) return text;
++  }
++
++  return decoded;
++}
++
+ ////////////////////////////////////////////////////////////////////////////////
+ void Task::parseJSON(const json::object* root_obj) {
+   // For each object element...
+@@ -618,7 +648,7 @@ void Task::parseJSON(const json::object* root_obj) {
+         auto tags = (json::array*)i.second;
+         for (auto& t : tags->_data) {
+           auto tag = (json::string*)t;
+-          addTag(tag->_data);
++          addTag(decodeTag(tag->_data));
+         }
+       }
+ 
+diff --git a/test/import.test.py b/test/import.test.py
+index 6be702248..0ca62bfcd 100755
+--- a/test/import.test.py
++++ b/test/import.test.py
+@@ -318,6 +318,50 @@ class TestImportValidate(TestCase):
+         tasks = json.loads(self.t("export")[1])
+         self.assertEqual([task["status"] for task in tasks], ["foo"])
+ 
++    def test_import_escaped_tags(self):
++        """2744: Verify escape sequences in tags are decoded"""
++        # json.dumps escapes everything that is not ASCII.
++        task = {
++            "description": "one",
++            "tags": ["a/b", "b\u00fcro", "\u0639\u0645\u0644"],
++        }
++        self.t("import", input=json.dumps(task).replace("/", "\\/"))
++
++        code, out, err = self.t("+b\u00fcro _tags")
++        for tag in task["tags"]:
++            self.assertIn(tag, out.splitlines())
++
++    def test_import_tags_that_stay_escaped(self):
++        """Verify tags that cannot be decoded safely are exported unchanged"""
++        task = {"description": "one", "tags": ["\U0001f980", 'a"b', "a\\b", "a\0b"]}
++        self.t("import", input=json.dumps(task))
++
++        code, out, err = self.t("export")
++        self.assertCountEqual(json.loads(out)[0]["tags"], task["tags"])
++
++    def test_import_tag_with_literal_backslash_u(self):
++        """Verify a backslash and a 'u' that are not an escape sequence are kept"""
++        self.t("import", input=r'{"description": "one", "tags": ["work\urgent"]}')
++
++        code, out, err = self.t("_get 1.tags")
++        self.assertEqual("work\\urgent\n", out)
++
++    def test_import_tags_with_escaped_separators(self):
++        """Verify tags with an escaped comma or space are not split later"""
++        self.t("import", input=r'{"description": "one", "tags": ["a\u002cb"]}')
++        self.t("import", input=r'{"description": "two", "tags": ["a\u0020b"]}')
++
++        # Commas separate the tags when the output of a hook is read, spaces do in
++        # the editor.
++        self.t.activate_hooks()
++        self.t.hooks.add_default("on-modify-accept")
++        self.t("1 modify three")
++        self.t.config("editor", "sed -i.bak s/two/four/")
++        self.t("2 edit")
++
++        code, out, err = self.t("_get 1.tags 2.tags 2.description")
++        self.assertEqual("a\\u002cb a\\u0020b four\n", out)
++
+     def test_import_malformed_annotation(self):
+         """Verify invalid 'annnotations' is caught"""
+         j = '{"description": "bad", "annotations": "bad"}'
