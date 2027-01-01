@@ -137,6 +137,47 @@ class TestBug2519(TestCase):
         self.assertNotIn("1", out)
 
 
+class TestDateFollowedByText(TestCase):
+    def setUp(self):
+        self.t = Task()
+
+    def test_date_followed_by_time(self):
+        """Verify a time after a date is used, and not ignored"""
+        times = {"10:00": "10:00:00", "9am": "09:00:00", "10:30pm": "22:30:00"}
+        for number, (time, expected) in enumerate(times.items(), 1):
+            self.t(["add", "one", f"due:2027-01-05 {time}"])
+            code, out, err = self.t(f"_get {number}.due")
+            self.assertEqual(f"2027-01-05T{expected}\n", out)
+
+    def test_date_followed_by_text(self):
+        """Verify other text after a date is an error, and not ignored"""
+        for due in (
+            "Jan 5",
+            "tomorrow 10:00 x",
+            "tomorrow 24:00",
+            "monday 13am",
+            "eod 10:00",
+            "9999-W52-6 10:00",
+        ):
+            code, out, err = self.t.runError(["add", "one", f"due:{due}"])
+            self.assertIn(f"'{due}' is not a valid date", err)
+
+    def test_dateformat_with_duration(self):
+        """Verify a duration is accepted if it starts like a date in rc.dateformat"""
+        self.t.env["TZ"] = "UTC"
+        self.t.config("dateformat", "d")
+        self.t(["add", "one", "due:1 day"])
+        code, out, err = self.t("+TOMORROW count")
+        self.assertIn("1", out)
+
+    def test_dateformat_with_time(self):
+        """Verify a date and a time are accepted if rc.dateformat has both"""
+        self.t.config("dateformat", "Y-M-D H:N")
+        self.t(["add", "one", "due:2027-01-05 10:00"])
+        code, out, err = self.t("_get 1.due")
+        self.assertEqual("2027-01-05T10:00:00\n", out)
+
+
 if __name__ == "__main__":
     from simpletap import TAPTestRunner
 

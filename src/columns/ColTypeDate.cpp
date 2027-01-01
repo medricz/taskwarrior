@@ -35,6 +35,8 @@
 #include <Filter.h>
 #include <Variant.h>
 #include <format.h>
+#include <shared.h>
+#include <unicode.h>
 
 ////////////////////////////////////////////////////////////////////////////////
 ColumnTypeDate::ColumnTypeDate() {
@@ -158,6 +160,35 @@ bool ColumnTypeDate::validate(const std::string& input) const {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// Set the time of a date without one, e.g. "10:00" or "9am". Return false if text
+// is anything else.
+static bool setTime(Datetime& date, const std::string& text) {
+  // Datetime can't be made from a date outside of these years.
+  if (date.year() < 1969 || date.year() > 9999) return false;
+
+  if (date != date.startOfDay() || !unicodeLatinDigit(text[0]) ||
+      text.find_first_not_of("0123456789:apm") != std::string::npos ||
+      text.find_first_of(":apm") == std::string::npos)
+    return false;
+
+  Datetime time;
+  std::string::size_type pos = 0;
+  if (!time.parse(text, pos) || pos != text.length()) return false;
+
+  // Don't use the parsed time. It is today or tomorrow, where the clock may skip it.
+  int h = 0, m = 0, s = 0;
+  sscanf(text.c_str(), "%d:%d:%d", &h, &m, &s);
+  if (text.find_first_of("ap") != std::string::npos) {
+    if (h < 1 || h > 12) return false;
+    h = h % 12 + (text.find('p') != std::string::npos ? 12 : 0);
+  }
+  if (h > 23) return false;
+
+  date = Datetime(date.year(), date.month(), date.day(), h, m, s);
+  return true;
+}
+
+////////////////////////////////////////////////////////////////////////////////
 void ColumnTypeDate::modify(Task& task, const std::string& value) {
   // Try to evaluate 'value'.  It might work.
   Variant evaluatedValue;
@@ -168,7 +199,23 @@ void ColumnTypeDate::modify(Task& task, const std::string& value) {
   }
 
   catch (...) {
-    evaluatedValue = Variant(value);
+    // The cast below ignores text after a valid date. In "tomorrow 10:00" or
+    // "Jan 5", that would lose the time or the day. "1 day" is a duration, even if
+    // "1" is a valid date in rc.dateformat.
+    Duration duration;
+    Datetime date;
+    std::string::size_type end = 0;
+    std::string::size_type pos = 0;
+    if (!(duration.parse(value, end) && end == value.length()) &&
+        date.parse(value, pos, Variant::dateFormat) && value[pos] == ' ' &&
+        value.find_first_not_of(' ', pos) != std::string::npos) {
+      if (value.find(':') < pos || !setTime(date, trim(value.substr(pos))))
+        throw format("'{1}' is not a valid date in the '{2}' format.", value, Variant::dateFormat);
+
+      evaluatedValue = Variant(date.toEpoch(), Variant::type_date);
+    } else {
+      evaluatedValue = Variant(value);
+    }
   }
 
   // If v is duration, we need to convert it to date (and implicitly add now),
